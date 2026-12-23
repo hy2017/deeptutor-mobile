@@ -1,0 +1,50 @@
+name: Build Android Release APK
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      DTM_GRADLE_JVM_ARGS: "-Xmx4096m -XX:MaxMetaspaceSize=1024m"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Ensure Android SDK 36
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          if [ ! -d "$ANDROID_HOME/platforms/android-36" ]; then "$SDKMANAGER" "platforms;android-36"; fi
+          if [ -z "$(ls -1 "$ANDROID_HOME/build-tools" 2>/dev/null)" ]; then "$SDKMANAGER" "build-tools;36.0.0"; fi
+          ls -1 "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools"
+      - name: Install dependencies
+        run: npm ci
+      - name: Prepare signing material
+        env:
+          KEYSTORE_BASE64: ${{ secrets.DTM_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.DTM_KEYSTORE_PASSWORD }}
+        run: |
+          test -n "$KEYSTORE_BASE64" && test -n "$KEYSTORE_PASSWORD"
+          echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.p12"
+          printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=deeptutor-home\nkeyPassword=%s\n' \
+            "$RUNNER_TEMP/release.p12" "$KEYSTORE_PASSWORD" "$KEYSTORE_PASSWORD" \
+            > "$RUNNER_TEMP/release.properties"
+          chmod 600 "$RUNNER_TEMP/release.properties" "$RUNNER_TEMP/release.p12"
+          echo "DTM_SIGNING_PROPERTIES=$RUNNER_TEMP/release.properties" >> "$GITHUB_ENV"
+      - name: Build signed release APK
+        run: python3 scripts/release-android.py --output-dir "$RUNNER_TEMP/release"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deeptutor-mobile-release
+          path: ${{ runner.temp }}/release/
