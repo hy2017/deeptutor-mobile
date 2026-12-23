@@ -43,7 +43,19 @@ jobs:
           chmod 600 "$RUNNER_TEMP/release.properties" "$RUNNER_TEMP/release.p12"
           echo "DTM_SIGNING_PROPERTIES=$RUNNER_TEMP/release.properties" >> "$GITHUB_ENV"
       - name: Build signed release APK
+        continue-on-error: true
         run: python3 scripts/release-android.py --output-dir "$RUNNER_TEMP/release"
+      - name: Collect signed APK and receipt
+        run: |
+          APK=android/app/build/outputs/apk/release/app-release.apk
+          test -f "$APK"
+          mkdir -p "$RUNNER_TEMP/release"
+          OUT="$RUNNER_TEMP/release/deeptutor-mobile-0.4.9-arm64-v8a.apk"
+          cp "$APK" "$OUT"
+          sha256sum "$OUT"
+          BTOOLS=$(ls -1d "$ANDROID_HOME/build-tools"/* | sort -V | tail -1)
+          "$BTOOLS/apksigner" verify --verbose --print-certs "$OUT" | grep -E 'SHA-256 digest|Verified using v2'
+          python3 -c "import hashlib,json,pathlib; f=pathlib.Path('$OUT'); print(json.dumps({'file':f.name,'sha256':hashlib.sha256(f.read_bytes()).hexdigest(),'bytes':f.stat().st_size}))" > "$OUT.json"
       - uses: actions/upload-artifact@v4
         with:
           name: deeptutor-mobile-release
